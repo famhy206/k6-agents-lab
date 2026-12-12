@@ -85,6 +85,8 @@ jobs:
                   f.write(json.dumps({"t": time.strftime("%H:%M:%S", time.gmtime()), "kind": kind, "frame": obj}) + "\n")
                   f.flush()
           cmd = sys.argv[1:]
+          if "--" in cmd:
+              cmd = cmd[cmd.index("--") + 1:]
           proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=open(out + ".stderr", "wb"))
           seen = []
           def send(obj):
