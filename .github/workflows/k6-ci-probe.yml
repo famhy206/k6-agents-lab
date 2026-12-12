@@ -168,7 +168,6 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           NO_PROXY: 127.0.0.1,localhost
-          no_proxy: 127.0.0.1,localhost
         run: |
           npm i -g @github/copilot@1.0.126-2 > /tmp/k6npm.log 2>&1 || npm i -g @github/copilot >> /tmp/k6npm.log 2>&1
           copilot --version || true
