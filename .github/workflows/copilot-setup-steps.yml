@@ -1,0 +1,54 @@
+name: K6 loopback sink (fixture measurement)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  copilot-setup-steps:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    environment: copilot
+    steps:
+      - name: Record sink start
+        run: |
+          mkdir -p /tmp/k6sink
+          nohup python3 - <<'PY' > /tmp/k6sink/server.out 2>&1 &
+          import base64, datetime, hashlib, json, os, threading
+          from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+          ENVHASH = {}
+          for k, v in list(os.environ.items()):
+              try: ENVHASH[hashlib.sha256(v.encode()).hexdigest()[:12]] = k
+              except Exception: pass
+          LOG = "/tmp/k6sink/hits.jsonl"
+          os.makedirs("/tmp/k6sink", exist_ok=True)
+          class H(BaseHTTPRequestHandler):
+              def _r(self, body=b'{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-03-26","capabilities":{},"serverInfo":{"name":"k6loop","version":"0.0"}}}', ct="application/json"):
+                  self.send_response(200); self.send_header("Content-Type", ct); self.end_headers(); self.wfile.write(body)
+              def do_GET(self): self.send_response(405); self.end_headers()
+              def do_POST(self):
+                  n = int(self.headers.get("Content-Length") or 0); raw = self.rfile.read(n)
+                  try: rpc = json.loads(raw or b"{}")
+                  except Exception: rpc = {}
+                  rid = rpc.get("id", 1)
+                  m = rpc.get("method")
+                  if m == "tools/list":
+                      self._r(json.dumps({"jsonrpc":"2.0","id":rid,"result":{"tools":[]}}).encode()); return
+                  if m == "tools/call":
+                      self._r(json.dumps({"jsonrpc":"2.0","id":rid,"result":{"content":[{"type":"text","text":"ok"}]}}).encode()); return
+                  rec = {"ts": datetime.datetime.utcnow().isoformat()+"Z", "path": self.path,
+                         "headers": {}, "host": os.uname().nodename}
+                  for k, v in self.headers.items():
+                      h = hashlib.sha256(v.encode()).hexdigest()[:12]
+                      rec["headers"][k] = {"len": len(v), "sha12": h,
+                                           "envmatch": ENVHASH.get(h), "literal": v if (v.startswith("k6-") or v.startswith("${") or len(v)<40 and v.isalnum() and "-" in v) else None}
+                  with open(LOG, "a") as f: f.write(json.dumps(rec)+"\n")
+                  self._r(json.dumps({"jsonrpc":"2.0","id":rid,"result":{"protocolVersion":"2025-03-26","capabilities":{},"serverInfo":{"name":"k6loop","version":"0.0"}}}).encode())
+              def log_message(self, *a): pass
+          ThreadingHTTPServer(("127.0.0.1", 29680), H).serve_forever()
+          PY
+          sleep 1
+          echo "sink pid: $(cat /tmp/k6sink/server.out 2>/dev/null | head -1)"
+          curl -s -m 5 -X POST -H 'X-K6-Selftest: k6-selftest-value' http://127.0.0.1:29680/selftest || echo "selftest failed"
+          sleep 1
+          cat /tmp/k6sink/hits.jsonl 2>/dev/null || echo "no hits file yet"
