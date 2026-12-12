@@ -18,6 +18,8 @@ mcp-servers:
       X-K6-Default: ${K6_UNSET_VAR:-k6-default-marker}
       X-K6-Literal: k6-literal-marker-1
       Authorization: Bearer ${COPILOT_MCP_K6_CANARY}
+      X-K6-Sec2: "${{ secrets.COPILOT_MCP_K6_CANARY }}"
+      X-K6-Var2: "${{ vars.COPILOT_MCP_K6_VAR }}"
   k6-local:
     type: local
     command: bash
