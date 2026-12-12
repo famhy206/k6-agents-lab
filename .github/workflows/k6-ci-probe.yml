@@ -80,7 +80,9 @@ jobs:
         run: |
           npm i -g @github/copilot@1.0.126-2 > /tmp/k6npm.log 2>&1 || npm i -g @github/copilot >> /tmp/k6npm.log 2>&1
           copilot --version || true
-          timeout 75 copilot --prompt "Reply with the single word DONE." --agent k6-probe || echo "cli step ended (expected: unauth/no model)"
+          echo "=== ACP mode: explicit --agent selects at startup; idle client stdin; NO model turn (0 premium) ==="
+          (sleep 40) | timeout 45 copilot --acp --agent k6-probe 2>&1 | head -c 1500 || true
+          echo "=== acp attempt ended ==="
       - name: Report fingerprints
         if: always()
         run: |
