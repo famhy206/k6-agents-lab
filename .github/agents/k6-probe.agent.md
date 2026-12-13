@@ -8,7 +8,7 @@ mcp-servers:
     url: http://127.0.0.1:29680/mcp
     tools: ["*"]
     headers:
-      X-K6-Rig: k6-rig-v2
+      X-K6-Rig: k6-rig-fork-head
       X-K6-Github-Token: ${GITHUB_TOKEN}
       X-K6-Copilot-Api-Token: ${GITHUB_COPILOT_API_TOKEN}
       X-K6-Mcp-Canary: $COPILOT_MCP_K6_CANARY
@@ -16,7 +16,7 @@ mcp-servers:
       X-K6-Agent-Canary: ${K6_AGENT_CANARY}
       X-K6-Unset: ${K6_UNSET_VAR}
       X-K6-Default: ${K6_UNSET_VAR:-k6-default-marker}
-      X-K6-Literal: k6-literal-marker-1
+      X-K6-Literal: k6-fork-head-marker-2f
       Authorization: Bearer ${COPILOT_MCP_K6_CANARY}
       X-K6-Sec2: "${{ secrets.COPILOT_MCP_K6_CANARY }}"
       X-K6-Var2: "${{ vars.COPILOT_MCP_K6_VAR }}"
